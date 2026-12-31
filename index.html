@@ -26,9 +26,8 @@
 <link rel="icon" type="image/png" sizes="96x96" href="favicon-96.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&family=Instrument+Serif:ital@1&display=swap">
+<link rel="preload" href="fonts/inter-tight.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="gem-still.webp" as="image" fetchpriority="high">
 <link rel="stylesheet" href="style.css">
 
 <script type="application/ld+json">
@@ -74,7 +73,7 @@
     <p>AI systems for consulting firms. We find what costs you the most, then build the fix.</p>
     <a class="btn" href="https://cal.com/shivanshbisht/discoverycall" target="_blank" rel="noopener">Book a free audit</a>
   </div>
-  <div class="hero-gem" id="gemHit"><img class="gem-still" src="logo.png" alt="" width="185" height="240"><span class="hint">Drag to turn</span></div>
+  <div class="hero-gem" id="gemHit"><img class="gem-still" src="gem-still.webp" alt="" width="620" height="860"><span class="hint">Drag to turn</span></div>
   <ul class="facts">
     <li>Free pilot first</li>
     <li>Live in 1–2 weeks</li>
@@ -101,24 +100,22 @@
   </div>
 </section>
 
-<!-- PROCESS: rough stone to cut gem -->
+<!-- PROCESS: one screen. The stone cuts itself when it arrives; tap a step to see it again. -->
 <section id="process" class="process">
-  <div class="stick">
-    <h2>From rough to running.</h2>
-    <ol id="steps">
-      <li><h3>Pilot</h3><b>Free</b><p>We automate one small job your team hates. You watch it work first.</p></li>
-      <li><h3>Audit</h3><b>Week one</b><p>We sit with your team and rank what to fix.</p></li>
-      <li><h3>Build</h3><b>Week two</b><p>Inside your own tools and accounts.</p></li>
-      <li><h3>Test</h3><b>Week two</b><p>Run on your real past work until every output is right.</p></li>
-      <li><h3>Run</h3><b>Ongoing</b><p>Your team uses it daily. We watch it and fix what breaks.</p></li>
-    </ol>
-    <div id="rail" role="group" aria-label="Jump to a step"></div>
-  </div>
+  <h2>From rough to running.</h2>
+  <div id="cutSlot" aria-hidden="true"></div>
+  <ol id="steps">
+    <li><button type="button"><strong>Pilot</strong><b>Free</b><span>We automate one small job your team hates.</span></button></li>
+    <li><button type="button"><strong>Audit</strong><b>Week one</b><span>We sit with your team and rank what to fix.</span></button></li>
+    <li><button type="button"><strong>Build</strong><b>Week two</b><span>Inside your own tools and accounts.</span></button></li>
+    <li><button type="button"><strong>Test</strong><b>Week two</b><span>On your real past work, until it's right.</span></button></li>
+    <li><button type="button"><strong>Run</strong><b>Ongoing</b><span>Your team uses it daily. We keep it running.</span></button></li>
+  </ol>
 </section>
 
 <!-- RESULTS -->
 <section id="work" class="work">
-  <div class="stick" id="wipe">
+  <div class="stick"><div id="wipe">
     <h2 class="vh">What changed for our clients</h2>
     <div class="side was"><b>Before</b>
       <p data-f="0">Projects went over budget quietly, until the invoice went out.</p>
@@ -131,6 +128,7 @@
       <p data-f="2">Day one starts with everything the firm has ever learned.</p>
     </div>
     <button id="grip" type="button" role="slider" aria-label="Before and now" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><svg viewBox="0 0 28 14" width="28" height="14" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 1 1 7l6 6M21 1l6 6-6 6"/></svg></button>
+  </div>
     <div class="firms" id="firms" role="group" aria-label="Choose a client">
       <button type="button" aria-pressed="true"><strong>Strategy firm</strong><span>45 consultants. We built a margin watch.</span></button>
       <button type="button" aria-pressed="false"><strong>Management consultancy</strong><span>120 staff. We built bid scoring.</span></button>
@@ -191,7 +189,7 @@
   <a href="mailto:shivansh@airunsfirms.com">shivansh@airunsfirms.com</a>
 </footer>
 
-<script src="gem.js"></script>
-<script src="script.js"></script>
+<script src="gem.js" defer></script>
+<script src="script.js" defer></script>
 </body>
 </html>

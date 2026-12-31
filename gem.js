@@ -1,10 +1,16 @@
 /* gem.js — the AIrunsfirms gem as a live WebGL2 object. No dependencies.
    A cushion brilliant cut: one table, eight kites (the eight leaks), stars and girdle facets.
-   window.Gem = { ok, state, draw(), resize() }. script.js writes `state`; draw() paints it. */
+   window.Gem = { ok, state, draw(), size() }. script.js writes `state`; draw() paints it.
+   Kept cheap on purpose: the canvas is only as big as the gem, shaders compile off the main thread,
+   and a browser with no real GPU gets no context at all (the page then uses its still version). */
 (function () {
   "use strict";
   var cv = document.getElementById("gem");
-  var gl = cv && cv.getContext("webgl2", { alpha: true, antialias: true, premultipliedAlpha: true });
+  var gl = cv && cv.getContext("webgl2", { alpha: true, antialias: true, powerPreference: "high-performance", failIfMajorPerformanceCaveat: true });
+  if (gl) { // some browsers hand out a context drawn by the processor: that is the slow case, so refuse it
+    var info = gl.getExtension("WEBGL_debug_renderer_info");
+    if (info && /swiftshader|llvmpipe|softpipe|software|basic render/i.test(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))) gl = null;
+  }
   var S = {
     x: 0, y: 0, h: 600,            // centre (css px from the canvas' top left) and gem height
     rx: 0, ry: 0, rz: 0,           // rotation
@@ -48,7 +54,10 @@
   // Each facet is subdivided so the uncut stone can be lumpy; a cut facet stays perfectly flat.
   function face(p, kind, group, gold, from) {
     var c = centre(p), nn = normal(p, c), sd = rnd(), home = from || c;
-    var put = function (v) { data.push.apply(data, v[0].concat(nn, rough(v[0]), home, [v[1], group, kind, gold, sd])); n++; };
+    var put = function (v) {
+      var q = v[0], r = rough(q);
+      data.push(q[0], q[1], q[2], nn[0], nn[1], nn[2], r[0], r[1], r[2], home[0], home[1], home[2], v[1], group, kind, gold, sd); n++;
+    };
     var half = function (u, v) { return [centre([u[0], v[0]]), (u[1] + v[1]) / 2]; };
     var tri = function (x, y, z, k) {
       if (!k) { put(x); put(y); put(z); return; }
@@ -57,7 +66,7 @@
     };
     for (var i = 0; i < p.length; i++) {
       var a = p[i], b = p[(i + 1) % p.length], ab = sub(b, a), h = len(cross(ab, sub(c, a))) / len(ab);
-      tri([c, h], [a, 0], [b, 0], kind === 2 ? 3 : kind < 2 ? 2 : 0);
+      tri([c, h], [a, 0], [b, 0], kind === 2 ? 2 : kind < 2 && c[2] > 0 ? 2 : kind < 2 ? 1 : 0);
     }
   }
   var T = [], K = [], G = [], M = [], L = [], N = [], i, j;
@@ -79,10 +88,12 @@
     face([T[i], K[i], T[j]], 0, 8, i % 4 === 1 ? 1 : 0);
     face([K[i], G[i], M[i]], 0, 8, i % 2 ? 0 : 1);
     face([K[i], M[i], G[j]], 0, 8, i % 4 === 3 ? 1 : 0);
+  }
+  for (i = 0; i < 8; i++) { // the back goes last: the depth test then skips whatever the front hides
     var cu = [0, 0, -0.86];
-    face([cu, L[pv], G[i], L[i]], 0, 8, i % 2);
+    face([cu, L[(i + 7) % 8], G[i], L[i]], 0, 8, i % 2);
     face([L[i], G[i], M[i]], 0, 8, 0);
-    face([L[i], M[i], G[j]], 0, 8, i % 2);
+    face([L[i], M[i], G[(i + 1) % 8]], 0, 8, i % 2);
   }
 
   /* ---------- shaders ---------- */
@@ -114,12 +125,10 @@
   var FS = `#version 300 es
   precision highp float;
   in vec3 vN, vW, vO; in float vE; flat in float vKind, vGold, vLit, vSeed, vCy;
-  uniform float uRough, uLines, uSmall, uSweep, uOut[9]; uniform vec2 uL; 
+  uniform float uRough, uLines, uSmall, uSweep, uOut[9]; uniform vec2 uL; uniform sampler2D uN; 
   out vec4 o;
-  float h3(vec3 p){ return fract(sin(dot(p, vec3(12.7, 78.2, 37.7))) * 43758.5); }
-  float nz(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
-    return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
-               mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
+  float side; // front and side projections blended, so the grain never smears round the edge
+  vec4 nz(vec3 p){ return mix(texture(uN, p.xy * .062), texture(uN, p.zy * .062 + .37), side); }
   // a dark studio: two softboxes, a rim strip and the visitor's lamp
   float studio(vec3 r){
     vec3 lamp = normalize(vec3(uL.x * 1.5, uL.y * 1.3 + .25, 1.));
@@ -156,9 +165,11 @@
     if (vKind == 4.) col = vec3(.95,.62,.2) * .55 * vLit;
     // uncut stone
     if (uRough > .001) {
-      vec3 q = vO * 5.; float a = nz(q) * .5 + nz(q * 2.3 + 3.) * .3 + nz(q * 5.1) * .2, b = nz(q * 9.);
+      side = smoothstep(.5, .85, abs(vO.x) / (length(vO * vec3(1., .35, 1.4)) + .001));
+      vec3 q = vO * 5.; vec4 n1 = nz(q), n2 = nz(q * 2.3 + 3.), n3 = nz(q * 6.);
+      float a = n1.r * .5 + n2.r * .3 + n3.r * .2, b = n3.g;
       vec3 fl = normalize(cross(dFdx(vW), dFdy(vW))); if (dot(fl, V) < 0.) fl = -fl;
-      vec3 bump = normalize(fl + (vec3(nz(q * 2.3 + 11.), nz(q * 2.3 + 5.), nz(q * 2.3 + 17.)) - .5) * .7 + (vec3(nz(q * 7.), nz(q * 7. + 9.), .5) - .5) * .35);
+      vec3 bump = normalize(fl + (n2.gba - .5) * .8 + (vec3(n3.rb, .5) - .5) * .4);
       float df = max(dot(bump, normalize(vec3(-.55, .65, .55))), 0.), sp = pow(max(dot(reflect(-V, bump), normalize(vec3(-.4, .6, .6))), 0.), 18.);
       float lp = pow(max(dot(bump, normalize(vec3(uL.x*1.5, uL.y*1.3, 1.))), 0.), 4.) * .3;
       vec3 st = mix(vec3(.11,.095,.085), vec3(.47,.40,.33), smoothstep(.25,.75,a)) * (.10 + df * 1.05 + lp) + vec3(.9,.7,.42) * sp * smoothstep(.55,.8,b) * .5;
@@ -172,38 +183,58 @@
     col += (vec3(1.,.82,.5) * .55 + col) * swept;
     o = vec4(pow(col, vec3(.94)), 1.);
   }`;
-  function sh(t, src) { var s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
-  var U = {}, vao, ready = false;
+  function sh(t, src) { var s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); return s; }
+  var U = {}, ready = false, buf = new Float32Array(data); data = null;
+  var par = gl.getExtension("KHR_parallel_shader_compile");
+  var api = { ok: true, state: S, draw: draw, size: size, canvas: cv, kites: kites, aspect: SX, onready: null, onfail: null, get ready() { return ready; } };
+
+  function noise() { // 64px of smooth, tiling noise in four channels
+    var N = 64, C = 16, px = new Uint8Array(N * N * 4), grid = [], k, x, y;
+    for (k = 0; k < C * C * 4; k++) grid.push(rnd());
+    var at = function (x, y, c) { return grid[((y % C) * C + (x % C)) * 4 + c]; };
+    for (y = 0; y < N; y++) for (x = 0; x < N; x++) {
+      var u = x * C / N, v = y * C / N, xi = u | 0, yi = v | 0, a = u - xi, b = v - yi; a = a * a * (3 - 2 * a); b = b * b * (3 - 2 * b);
+      for (k = 0; k < 4; k++) px[(y * N + x) * 4 + k] = 255 * ((at(xi, yi, k) * (1 - a) + at(xi + 1, yi, k) * a) * (1 - b) + (at(xi, yi + 1, k) * (1 - a) + at(xi + 1, yi + 1, k) * a) * b);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  }
   function build() {
     var pr = gl.createProgram();
     gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr);
-    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
-    gl.useProgram(pr);
-    ["uR", "uC", "uK", "uRough", "uBlow", "uLit", "uOut", "uLines", "uSmall", "uSweep", "uL"].forEach(function (k) { U[k] = gl.getUniformLocation(pr, k); });
-    vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-    var off = 0;
-    [3, 3, 3, 3, 4, 1].forEach(function (sz, k) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, sz, gl.FLOAT, false, 68, off); off += sz * 4; });
-    gl.enable(gl.DEPTH_TEST); gl.clearColor(0, 0, 0, 0); ready = true;
+    (function poll() { // never ask for the result before the driver has it: asking early is what blocks the page
+      if (par && !gl.isContextLost() && !gl.getProgramParameter(pr, par.COMPLETION_STATUS_KHR)) return void setTimeout(poll, 30);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.warn("Gem off:", gl.getProgramInfoLog(pr)); if (api.onfail) api.onfail(); return; }
+      gl.useProgram(pr);
+      ["uR", "uC", "uK", "uRough", "uBlow", "uLit", "uOut", "uLines", "uSmall", "uSweep", "uL"].forEach(function (k) { U[k] = gl.getUniformLocation(pr, k); });
+      noise();
+      gl.bindVertexArray(gl.createVertexArray());
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
+      var off = 0;
+      [3, 3, 3, 3, 4, 1].forEach(function (sz, k) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, sz, gl.FLOAT, false, 68, off); off += sz * 4; });
+      gl.enable(gl.DEPTH_TEST); gl.clearColor(0, 0, 0, 0); ready = true; if (api.onready) api.onready();
+    })();
   }
-  try { build(); } catch (e) { console.warn("Gem off:", e.message); window.Gem = { ok: false, state: S }; return; }
   cv.addEventListener("webglcontextlost", function (e) { e.preventDefault(); ready = false; });
-  cv.addEventListener("webglcontextrestored", function () { build(); resize(); draw(); });
+  cv.addEventListener("webglcontextrestored", build);
 
-  var W = 1, H = 1, scale = 1, coarse = matchMedia("(pointer: coarse)").matches;
-  function resize(k) {
-    if (k) scale = k;
-    var d = Math.min(window.devicePixelRatio || 1, coarse ? 1.75 : 2) * scale;
-    W = cv.clientWidth; H = cv.clientHeight;
-    cv.width = Math.round(W * d); cv.height = Math.round(H * d);
-    gl.viewport(0, 0, cv.width, cv.height);
+  // The canvas is a window of w x h css px that travels with the gem. Reallocates only when it must.
+  var W = 1, H = 1, VW = 1, VH = 1;
+  function size(w, h, vw, vh, dpr) {
+    w = Math.ceil(Math.min(w, vw)); h = Math.ceil(Math.min(h, vh)); VW = vw; VH = vh;
+    var pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+    if (w !== W || h !== H) { W = w; H = h; cv.style.width = w + "px"; cv.style.height = h + "px"; }
+    if (cv.width !== pw || cv.height !== ph) { cv.width = pw; cv.height = ph; gl.viewport(0, 0, pw, ph); }
   }
-  var lit = new Float32Array(9), out = new Float32Array(9), R = new Float32Array(9);
+  var lit = new Float32Array(9), out = new Float32Array(9), R = new Float32Array(9), at = "";
   function draw() {
     if (!ready) return;
+    var ox = W >= VW ? 0 : S.x - W / 2, oy = H >= VH ? 0 : S.y - H / 2;
+    var pos = "translate3d(" + ox.toFixed(1) + "px," + oy.toFixed(1) + "px,0)";
+    if (pos !== at) { at = pos; cv.style.transform = pos; }
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    if (S.y + S.h < 0 || S.y - S.h > H) return;
+    if (S.y + S.h < 0 || S.y - S.h > VH) return;
     var a = Math.cos(S.rx), b = Math.sin(S.rx), c = Math.cos(S.ry), d = Math.sin(S.ry), e = Math.cos(S.rz), f = Math.sin(S.rz);
     // R = Rx * Ry * Rz, column major
     R[0] = c * e; R[1] = b * d * e + a * f; R[2] = -a * d * e + b * f;
@@ -211,13 +242,12 @@
     R[6] = d; R[7] = -b * c; R[8] = a * c;
     for (var i = 0; i < 8; i++) { lit[i] = S.lit[i]; out[i] = S.out[i]; }
     gl.uniformMatrix3fv(U.uR, false, R);
-    gl.uniform2f(U.uC, S.x / W * 2 - 1, 1 - S.y / H * 2);
+    gl.uniform2f(U.uC, (S.x - ox) / W * 2 - 1, 1 - (S.y - oy) / H * 2);
     gl.uniform2f(U.uK, S.h / W, S.h / H);
     gl.uniform1f(U.uRough, S.rough); gl.uniform1f(U.uBlow, S.blow); gl.uniform1f(U.uLines, S.lines);
     gl.uniform1f(U.uSmall, S.small); gl.uniform1f(U.uSweep, S.sweep); gl.uniform2f(U.uL, S.lx, S.ly);
     gl.uniform1fv(U.uLit, lit); gl.uniform1fv(U.uOut, out);
     gl.drawArrays(gl.TRIANGLES, 0, n);
   }
-  resize();
-  window.Gem = { ok: true, state: S, draw: draw, resize: resize, canvas: cv, kites: kites, aspect: SX };
+  window.Gem = api; setTimeout(build, 0);
 })();
